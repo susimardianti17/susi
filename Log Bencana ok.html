@@ -1,0 +1,352 @@
+<!--
+Disaster Logs - Single-file HTML app
+Features:
+- Columns: Nomor, Jenis Kejadian, Tanggal Kejadian, Lokasi Kejadian, Dampak Kejadian, Upaya Yang Dilakukan
+- Filtering (search, jenis, tanggal range, lokasi), pagination
+- Export Excel (.xlsx) and PDF (.pdf)
+- Admin dashboard (login with password) to add/edit/delete entries
+- Stores data in browser localStorage so no backend required
+- Fully free, single HTML file: just save as .html and open in a browser or drag & drop into a folder
+
+Usage:
+1. Save this file as disaster-logs.html
+2. Open in a modern browser (Chrome/Edge/Firefox)
+3. Click "Admin Login". Default password: "admin123" (change in code if desired)
+4. Add entries from Admin Dashboard. Use filters and export buttons as needed.
+
+CDNs used (all free):
+- SheetJS (xlsx) for Excel export
+- jsPDF and jspdf-autotable for PDF export
+- FileSaver (optional) for saving files
+
+Note: Everything runs client-side. If you want multi-user or persistent server storage, I can provide a backend later.
+-->
+
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Disaster Logs - Local</title>
+  <style>
+    :root{--accent:#0b5cff}
+    body{font-family:Inter,system-ui,Segoe UI,Arial,sans-serif;margin:0;padding:0;background:#f5f7fb;color:#222}
+    header{background:linear-gradient(90deg,#ffffff, #eef4ff);padding:18px 24px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e6eefc}
+    h1{font-size:18px;margin:0}
+    .container{padding:18px 24px}
+    .card{background:white;border-radius:12px;padding:14px;box-shadow:0 6px 18px rgba(20,40,80,0.06);margin-bottom:16px}
+    .controls{display:flex;gap:10px;flex-wrap:wrap}
+    input,select,button{padding:8px 10px;border:1px solid #dce7ff;border-radius:8px;font-size:14px}
+    button{background:var(--accent);color:white;border:0;cursor:pointer}
+    button.ghost{background:transparent;color:var(--accent);border:1px solid #cfe0ff}
+    table{width:100%;border-collapse:collapse;margin-top:12px}
+    th,td{padding:8px 10px;border-bottom:1px solid #f0f4ff;text-align:left;font-size:14px}
+    th{background:#fbfdff;font-weight:600}
+    .toolbar{display:flex;gap:8px;align-items:center}
+    .right{margin-left:auto}
+    .pagination{display:flex;gap:6px;align-items:center}
+    .badge{background:#eef6ff;padding:6px 8px;border-radius:8px}
+    .admin-panel{display:none}
+    .modal{position:fixed;inset:0;background:rgba(8,12,24,0.45);display:flex;align-items:center;justify-content:center}
+    .modal .card{width:880px}
+    label{display:block;margin-top:8px;font-size:13px}
+    textarea{min-height:70px}
+    .small{font-size:13px;color:#556}
+    .flex{display:flex;gap:8px;align-items:center}
+    @media(max-width:900px){.modal .card{width:95%}}
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Disaster Logs (local)</h1>
+    <div class="flex">
+      <div class="small badge" id="countBadge">0 kejadian</div>
+      <button id="btnExportExcel" class="ghost">Export Excel</button>
+      <button id="btnExportPDF" class="ghost">Export PDF</button>
+      <button id="btnAdmin" class="ghost">Admin Login</button>
+    </div>
+  </header>
+
+  <div class="container">
+    <div class="card">
+      <div class="controls">
+        <input id="searchInput" placeholder="Cari (jenis, lokasi, dampak...)" style="min-width:220px" />
+        <select id="jenisFilter"><option value="">Semua Jenis</option><option>Banjir</option><option>Tanah Longsor</option><option>Angin Kencang</option><option>Gempa</option><option>Kebakaran</option></select>
+        <input type="date" id="fromDate" />
+        <input type="date" id="toDate" />
+        <input id="lokasiFilter" placeholder="Lokasi" />
+        <div class="right">
+          <span class="small">Per halaman:</span>
+          <select id="perPage"><option>10</option><option>25</option><option>50</option></select>
+        </div>
+      </div>
+
+      <div id="tableWrap">
+        <table id="dataTable">
+          <thead>
+            <tr>
+              <th>Nomor</th><th>Jenis Kejadian</th><th>Tanggal Kejadian</th><th>Lokasi Kejadian</th><th>Dampak Kejadian</th><th>Upaya Yang Dilakukan</th><th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px">
+        <div class="small" id="showing"></div>
+        <div class="pagination" id="pagination"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Ringkasan / Dashboard Admin</h3>
+      <div style="display:flex;gap:12px;flex-wrap:wrap;margin-top:8px">
+        <div class="card" style="padding:12px;min-width:150px">Total kejadian<br><strong id="totalCount">0</strong></div>
+        <div class="card" style="padding:12px;min-width:150px">Jenis terbanyak<br><strong id="topJenis">-</strong></div>
+        <div class="card" style="padding:12px;min-width:150px">Terakhir tercatat<br><strong id="lastDate">-</strong></div>
+      </div>
+    </div>
+
+    <div class="small">File ini sepenuhnya client-side. Anda bisa drag & drop file ini ke folder, buka di browser, dan gunakan tanpa layanan eksternal.</div>
+  </div>
+
+  <!-- Admin Modal -->
+  <div id="adminModal" class="modal" style="display:none">
+    <div class="card">
+      <div style="display:flex;align-items:center;justify-content:space-between">
+        <h3>Admin Dashboard</h3>
+        <div>
+          <button id="btnAddEntry">Tambah Entry</button>
+          <button id="btnCloseAdmin" class="ghost">Tutup</button>
+        </div>
+      </div>
+      <div style="margin-top:12px">
+        <table id="adminTable" style="width:100%">
+          <thead>
+            <tr><th>Nomor</th><th>Jenis</th><th>Tanggal</th><th>Lokasi</th><th>Dampak</th><th>Upaya</th><th>Aksi</th></tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- Entry Modal -->
+  <div id="entryModal" class="modal" style="display:none">
+    <div class="card">
+      <h3 id="entryTitle">Tambah Entry</h3>
+      <div>
+        <label>Jenis Kejadian</label>
+        <input id="eJenis" />
+        <label>Tanggal Kejadian</label>
+        <input id="eTanggal" type="date" />
+        <label>Lokasi Kejadian</label>
+        <input id="eLokasi" />
+        <label>Dampak Kejadian</label>
+        <textarea id="eDampak"></textarea>
+        <label>Upaya Yang Dilakukan</label>
+        <textarea id="eUpaya"></textarea>
+        <div style="margin-top:10px;display:flex;gap:8px;justify-content:flex-end">
+          <button id="saveEntry">Simpan</button>
+          <button id="cancelEntry" class="ghost">Batal</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Login prompt (simple) -->
+  <div id="loginPrompt" class="modal" style="display:none">
+    <div class="card" style="width:360px">
+      <h3>Admin Login</h3>
+      <div>
+        <label>Password</label>
+        <input id="loginPass" type="password" placeholder="Masukkan password admin" />
+        <div style="margin-top:10px;display:flex;justify-content:flex-end;gap:8px">
+          <button id="loginBtn">Masuk</button>
+          <button id="loginCancel" class="ghost">Batal</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Libraries -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/file-saver@2.0.5/dist/FileSaver.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.5.25/dist/jspdf.plugin.autotable.js"></script>
+
+  <script>
+    // Simple client-side app
+    const STORAGE_KEY = 'disaster_logs_v1';
+    const ADMIN_PW = 'admin123'; // change if you like
+
+    // sample data (if none exist)
+    const sample = [
+      {jenis:'Banjir', tanggal:'2025-02-10', lokasi:'Kab. A, Desa X', dampak:'Rumah terendam, 50 KK', upaya:'Evakuasi & posko darurat'},
+      {jenis:'Tanah Longsor', tanggal:'2025-03-05', lokasi:'Kec. B, Jalan Raya', dampak:'Jalan putus, 2 korban', upaya:'Normalisasi & perbaikan jalan'},
+      {jenis:'Angin Kencang', tanggal:'2025-01-12', lokasi:'Kota C', dampak:'Atap rumah rusak', upaya:'Pembersihan & bantuan darurat'}
+    ];
+
+    // state
+    let data = [];
+    let filtered = [];
+    let page = 1;
+
+    function load(){
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if(raw){ data = JSON.parse(raw); }
+      else { data = sample; save(); }
+      renderAll();
+    }
+    function save(){ localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); }
+
+    // helpers
+    function formatDate(d){ if(!d) return '-'; return d; }
+
+    // filtering
+    function applyFilters(){
+      const q = document.getElementById('searchInput').value.toLowerCase();
+      const jenis = document.getElementById('jenisFilter').value;
+      const from = document.getElementById('fromDate').value;
+      const to = document.getElementById('toDate').value;
+      const lokasi = document.getElementById('lokasiFilter').value.toLowerCase();
+
+      filtered = data.filter((r,i)=>{
+        if(jenis && r.jenis !== jenis) return false;
+        if(from && r.tanggal < from) return false;
+        if(to && r.tanggal > to) return false;
+        if(lokasi && !r.lokasi.toLowerCase().includes(lokasi)) return false;
+        const concat = [r.jenis, r.lokasi, r.dampak, r.upaya].join(' ').toLowerCase();
+        if(q && !concat.includes(q)) return false;
+        return true;
+      });
+      page = 1;
+    }
+
+    function renderTable(){
+      applyFilters();
+      const per = parseInt(document.getElementById('perPage').value);
+      const tbody = document.querySelector('#dataTable tbody'); tbody.innerHTML = '';
+      const start = (page-1)*per; const end = start+per;
+      const pageItems = filtered.slice(start,end);
+      pageItems.forEach((r,idx)=>{
+        const tr = document.createElement('tr');
+        const num = start + idx + 1;
+        tr.innerHTML = `<td>${num}</td>
+          <td>${escapeHtml(r.jenis)}</td>
+          <td>${formatDate(r.tanggal)}</td>
+          <td>${escapeHtml(r.lokasi)}</td>
+          <td>${escapeHtml(r.dampak)}</td>
+          <td>${escapeHtml(r.upaya)}</td>
+          <td><button class="ghost" onclick="viewDetails(${start+idx})">View</button></td>`;
+        tbody.appendChild(tr);
+      });
+      document.getElementById('countBadge').innerText = filtered.length + ' kejadian';
+      document.getElementById('showing').innerText = `Menampilkan ${start+1} - ${Math.min(end, filtered.length)} dari ${filtered.length}`;
+      renderPagination(Math.ceil(filtered.length/per));
+      renderSummary();
+    }
+
+    function escapeHtml(s){ if(!s) return ''; return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+    function renderPagination(totalPages){
+      const wrap = document.getElementById('pagination'); wrap.innerHTML = '';
+      if(totalPages<=1) return;
+      for(let i=1;i<=totalPages;i++){
+        const btn = document.createElement('button'); btn.textContent = i; btn.className = (i===page)?'badge':'';
+        btn.onclick = ()=>{ page=i; renderTable(); };
+        wrap.appendChild(btn);
+      }
+    }
+
+    function renderSummary(){
+      document.getElementById('totalCount').innerText = data.length;
+      if(data.length===0){ document.getElementById('topJenis').innerText='-'; document.getElementById('lastDate').innerText='-'; return; }
+      const counts = {};
+      data.forEach(r=>counts[r.jenis]=(counts[r.jenis]||0)+1);
+      const top = Object.entries(counts).sort((a,b)=>b[1]-a[1])[0];
+      document.getElementById('topJenis').innerText = top? top[0] + ' ('+top[1]+')':'-';
+      const last = data.map(d=>d.tanggal).sort().reverse()[0];
+      document.getElementById('lastDate').innerText = last||'-';
+    }
+
+    // admin
+    function openAdmin(){ document.getElementById('adminModal').style.display='flex'; renderAdminTable(); }
+    function closeAdmin(){ document.getElementById('adminModal').style.display='none'; }
+    function renderAdminTable(){
+      const tbody = document.querySelector('#adminTable tbody'); tbody.innerHTML='';
+      data.forEach((r,i)=>{
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${i+1}</td><td>${escapeHtml(r.jenis)}</td><td>${r.tanggal}</td><td>${escapeHtml(r.lokasi)}</td><td>${escapeHtml(r.dampak)}</td><td>${escapeHtml(r.upaya)}</td>
+          <td><button onclick="editEntry(${i})">Edit</button> <button onclick="deleteEntry(${i})" class="ghost">Hapus</button></td>`;
+        tbody.appendChild(tr);
+      });
+    }
+
+    function addEntry(){
+      currentEdit = null; document.getElementById('entryTitle').innerText='Tambah Entry';
+      document.getElementById('eJenis').value=''; document.getElementById('eTanggal').value=''; document.getElementById('eLokasi').value=''; document.getElementById('eDampak').value=''; document.getElementById('eUpaya').value='';
+      document.getElementById('entryModal').style.display='flex';
+    }
+    let currentEdit = null;
+    function editEntry(i){ currentEdit = i; const r = data[i]; document.getElementById('entryTitle').innerText='Edit Entry'; document.getElementById('eJenis').value=r.jenis; document.getElementById('eTanggal').value=r.tanggal; document.getElementById('eLokasi').value=r.lokasi; document.getElementById('eDampak').value=r.dampak; document.getElementById('eUpaya').value=r.upaya; document.getElementById('entryModal').style.display='flex'; }
+    function deleteEntry(i){ if(!confirm('Hapus entry nomor '+(i+1)+' ?')) return; data.splice(i,1); save(); renderAdminTable(); renderTable(); }
+    function saveCurrentEntry(){ const jenis=document.getElementById('eJenis').value.trim(); const tanggal=document.getElementById('eTanggal').value; const lokasi=document.getElementById('eLokasi').value.trim(); const dampak=document.getElementById('eDampak').value.trim(); const upaya=document.getElementById('eUpaya').value.trim(); if(!jenis||!tanggal){ alert('Isi minimal Jenis dan Tanggal'); return; } const obj={jenis,tanggal,lokasi,dampak,upaya}; if(currentEdit===null){ data.unshift(obj); } else { data[currentEdit]=obj; }
+      save(); document.getElementById('entryModal').style.display='none'; renderAdminTable(); renderTable(); }
+
+    // view details simple
+    function viewDetails(indexInPage){ const per = parseInt(document.getElementById('perPage').value); const start = (page-1)*per; const idx = start + indexInPage; const r = filtered[indexInPage]; alert(`Jenis: ${r.jenis}\nTanggal: ${r.tanggal}\nLokasi: ${r.lokasi}\nDampak: ${r.dampak}\nUpaya: ${r.upaya}`); }
+
+    // export Excel
+    function exportExcel(){
+      const headers = ['Nomor','Jenis Kejadian','Tanggal Kejadian','Lokasi Kejadian','Dampak Kejadian','Upaya Yang Dilakukan'];
+      const wb = XLSX.utils.book_new();
+      const ws_data = [headers];
+      filtered.forEach((r,i)=> ws_data.push([i+1, r.jenis, r.tanggal, r.lokasi, r.dampak, r.upaya]));
+      const ws = XLSX.utils.aoa_to_sheet(ws_data);
+      XLSX.utils.book_append_sheet(wb, ws, 'DisasterLogs');
+      const wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
+      saveAs(new Blob([wbout],{type:'application/octet-stream'}), 'disaster_logs.xlsx');
+    }
+
+    // export PDF
+    async function exportPDF(){
+      const { jsPDF } = window.jspdf;
+      const doc = new jsPDF();
+      const rows = filtered.map((r,i)=>[i+1, r.jenis, r.tanggal, r.lokasi, r.dampak, r.upaya]);
+      doc.text('Disaster Logs', 14, 16);
+      doc.autoTable({ head:[['No','Jenis','Tanggal','Lokasi','Dampak','Upaya']], body: rows, startY:22, styles:{fontSize:9,cellPadding:3}, columnStyles:{0:{cellWidth:8},1:{cellWidth:30},2:{cellWidth:18},3:{cellWidth:40}} });
+      doc.save('disaster_logs.pdf');
+    }
+
+    // simple login
+    function openLogin(){ document.getElementById('loginPrompt').style.display='flex'; }
+    function closeLogin(){ document.getElementById('loginPrompt').style.display='none'; }
+    function doLogin(){ const v = document.getElementById('loginPass').value; if(v===ADMIN_PW){ closeLogin(); openAdmin(); } else { alert('Password salah'); } }
+
+    // wire up
+    document.getElementById('searchInput').addEventListener('input', ()=>renderTable());
+    document.getElementById('jenisFilter').addEventListener('change', ()=>renderTable());
+    document.getElementById('fromDate').addEventListener('change', ()=>renderTable());
+    document.getElementById('toDate').addEventListener('change', ()=>renderTable());
+    document.getElementById('lokasiFilter').addEventListener('input', ()=>renderTable());
+    document.getElementById('perPage').addEventListener('change', ()=>{ page=1; renderTable(); });
+    document.getElementById('btnExportExcel').addEventListener('click', exportExcel);
+    document.getElementById('btnExportPDF').addEventListener('click', exportPDF);
+    document.getElementById('btnAdmin').addEventListener('click', openLogin);
+    document.getElementById('loginCancel').addEventListener('click', closeLogin);
+    document.getElementById('loginBtn').addEventListener('click', doLogin);
+    document.getElementById('btnCloseAdmin').addEventListener('click', closeAdmin);
+    document.getElementById('btnAddEntry').addEventListener('click', addEntry);
+    document.getElementById('cancelEntry').addEventListener('click', ()=>{ document.getElementById('entryModal').style.display='none'; });
+    document.getElementById('saveEntry').addEventListener('click', saveCurrentEntry);
+
+    // close modals on background click
+    document.querySelectorAll('.modal').forEach(m=>{ m.addEventListener('click', (e)=>{ if(e.target===m) m.style.display='none'; }); });
+
+    // initial
+    load();
+
+  </script>
+</body>
+</html>
